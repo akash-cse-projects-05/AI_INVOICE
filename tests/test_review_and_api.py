@@ -198,49 +198,40 @@ def test_bulk_upload_handles_mixed_valid_and_invalid_files(client: TestClient) -
     assert "Unsupported file type" in body["results"][2]["error"]
 
 
-def test_approve_all_valid_invoices_skips_invalid_and_duplicates(
-    client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # 1. Valid invoice A
-    r1 = client.post("/invoices", files={"file": ("a.png", make_sample_png_bytes(100, 100), "image/png")})
-    assert r1.status_code == 201
+def test_batch_approval_is_unavailable(client: TestClient) -> None:
+    response = client.post("/invoices/approve-all", json={"clerk": "Demo"})
+    assert response.status_code in (404, 405)
 
-    # 2. Valid invoice B (different vendor/number + different image size so not duplicate)
-    valid_b = InvoiceData(
-        vendor="Beta Supplies",
-        invoice_number="INV-2002",
-        invoice_date="2026-12-02",
-        currency="USD",
-        line_items=[LineItem(description="Paper", quantity="2", unit_price="10.00", amount="20.00")],
-        subtotal="20.00",
-        total="20.00",
-    )
-    monkeypatch.setattr(ai_extractor, "extract", lambda _images, _settings: valid_b)
-    r2 = client.post("/invoices", files={"file": ("b.png", make_sample_png_bytes(120, 120), "image/png")})
-    assert r2.status_code == 201
 
-    # 3. Invalid invoice C (total mismatch)
-    invalid_c = InvoiceData(
-        vendor="Gamma Co",
-        invoice_number="INV-3003",
-        invoice_date="2026-12-03",
-        currency="USD",
-        line_items=[LineItem(description="Pen", quantity="1", unit_price="5.00", amount="5.00")],
-        subtotal="5.00",
-        total="99.00",
-    )
-    monkeypatch.setattr(ai_extractor, "extract", lambda _images, _settings: invalid_c)
-    r3 = client.post("/invoices", files={"file": ("c.png", make_sample_png_bytes(140, 140), "image/png")})
-    assert r3.status_code == 201
+def test_review_history_preserves_before_and_after(client: TestClient) -> None:
+    response = client.post("/invoices", files={"file": ("a.png", make_sample_png_bytes(), "image/png")})
+    invoice = response.json()
+    result = client.patch(f"/invoices/{invoice['id']}/review", json={
+        "data": {"vendor": "Corrected Vendor"}, "action": "save",
+        "revision": 0, "clerk": "Clerk", "notes": "Compared source",
+    })
+    assert result.status_code == 200
+    event = result.json()["review_history"][-1]
+    assert event["previous_data"]["vendor"] == invoice["data"]["vendor"]
+    assert event["new_data"]["vendor"] == "Corrected Vendor"
 
-    batch_resp = client.post(
-        "/invoices/approve-all",
-        json={"clerk": "Batch Clerk", "notes": "Approve all valid"},
-    )
-    assert batch_resp.status_code == 200
-    body = batch_resp.json()
-    assert body["eligible"] == 3
-    assert body["approved"] == 2
-    assert body["skipped"] == 1
-    assert body["skipped_reasons"][0]["id"] == r3.json()["id"]
+
+def test_completed_invoice_cannot_be_modified(client: TestClient) -> None:
+    response = client.post("/invoices", files={"file": ("a.png", make_sample_png_bytes(), "image/png")})
+    invoice = response.json()
+    url = f"/invoices/{invoice['id']}/review"
+    approved = client.patch(url, json={"data": {}, "action": "approve", "revision": 0, "clerk": "Clerk"})
+    assert approved.status_code == 200
+    edit = client.patch(url, json={"data": {}, "action": "save", "revision": 1, "clerk": "Clerk"})
+    assert edit.status_code == 409
+
+
+def test_bulk_extraction_failure_is_counted(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_args):
+        raise ExtractionError("Unreadable")
+    monkeypatch.setattr(ai_extractor, "extract", fail)
+    response = client.post("/invoices/bulk", files=[("files", ("bad.png", make_sample_png_bytes(), "image/png"))])
+    assert response.status_code == 201
+    assert response.json()["failed"] == 1
+    assert response.json()["succeeded"] == 0
+    assert response.json()["results"][0]["invoice"]["status"] == "failed"

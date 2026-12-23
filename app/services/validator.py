@@ -63,8 +63,8 @@ def validate_invoice_data(data: InvoiceData) -> ValidationResult:
                 ValidationWarning(
                     code="UNRECOGNIZED_CURRENCY",
                     field="currency",
-                    message=f"Currency '{data.currency}' is not in the standard ISO currency list.",
-                    severity="warning",
+                    message=f"Currency '{data.currency}' is not in the supported currency list.",
+                    severity="error",
                 )
             )
 
@@ -112,19 +112,25 @@ def validate_invoice_data(data: InvoiceData) -> ValidationResult:
                 code="NO_LINE_ITEMS",
                 field="line_items",
                 message="No line items were extracted.",
-                severity="warning",
+                severity="error",
             )
         )
     else:
         missing_amounts = False
         for idx, item in enumerate(data.line_items):
+            for field in ("quantity", "unit_price"):
+                if getattr(item, field) is None:
+                    warnings.append(ValidationWarning(
+                        code="LINE_ITEM_INCOMPLETE", field=f"line_items[{idx}].{field}",
+                        message=f"Line item {idx + 1} is missing {field}.", severity="error",
+                    ))
             if not item.description:
                 warnings.append(
                     ValidationWarning(
                         code="LINE_ITEM_MISSING_DESCRIPTION",
                         field=f"line_items[{idx}].description",
                         message=f"Line item {idx + 1} is missing a description.",
-                        severity="warning",
+                        severity="error",
                     )
                 )
             if item.quantity is not None and item.quantity < Decimal("0"):
@@ -168,7 +174,7 @@ def validate_invoice_data(data: InvoiceData) -> ValidationResult:
                     code="LINE_ITEM_MISSING_AMOUNT",
                     field="line_items",
                     message="One or more line items are missing an amount.",
-                    severity="warning",
+                    severity="error",
                 )
             )
 
@@ -188,6 +194,10 @@ def validate_invoice_data(data: InvoiceData) -> ValidationResult:
                         severity="error",
                     )
                 )
+
+    if data.subtotal is None:
+        warnings.append(ValidationWarning(code="MISSING_SUBTOTAL", field="subtotal",
+            message="Subtotal is required to verify the total.", severity="error"))
 
     # 6. Financial totals: subtotal + tax - discount == total
     if data.total is not None and data.total < Decimal("0"):

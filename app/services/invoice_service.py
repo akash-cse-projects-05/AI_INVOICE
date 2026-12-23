@@ -17,8 +17,6 @@ from pymongo.errors import DuplicateKeyError
 from app.config import Settings
 from app.db import parse_object_id, utc_now
 from app.models import (
-    ApproveAllRequest,
-    ApproveAllResponse,
     BulkUploadItemResult,
     BulkUploadResponse,
     DuplicateMatch,
@@ -32,7 +30,6 @@ from app.models import (
     ValidationWarning,
 )
 from app.services.ai_extractor import ExtractionError, ModelLoadError, QwenInvoiceExtractor, ai_extractor
-from app.services.currency import convert_invoice_to_usd
 from app.services.duplicate import (
     find_duplicates,
     has_approved_duplicate,
@@ -118,6 +115,7 @@ def process_invoice_upload(
         "page_count": stored.page_count,
         "data": InvoiceData().model_dump(mode="json"),
         "original_extraction": None,
+        "currency_policy": "preserve_source",
         "normalized_vendor": None,
         "normalized_invoice_number": None,
         "warnings": [],
@@ -149,7 +147,7 @@ def process_invoice_upload(
             max_image_dim=settings.max_image_dim,
         )
         extracted = extractor.extract(images, settings)
-        converted_data, _converted_from = convert_invoice_to_usd(extracted)
+        converted_data = extracted  # Preserve the source currency and amounts.
         validation = validate_invoice_data(converted_data)
 
         norm_vendor = normalize_vendor(converted_data.vendor)
@@ -244,11 +242,15 @@ def process_bulk_invoice_uploads(
             results.append(
                 BulkUploadItemResult(
                     filename=filename,
-                    success=True,
+                    success=invoice.status != InvoiceStatus.FAILED,
                     invoice=invoice,
+                    error=invoice.error_message if invoice.status == InvoiceStatus.FAILED else None,
                 )
             )
-            succeeded += 1
+            if invoice.status == InvoiceStatus.FAILED:
+                failed += 1
+            else:
+                succeeded += 1
         except HTTPException as exc:
             results.append(
                 BulkUploadItemResult(
@@ -359,6 +361,8 @@ def review_invoice(
             detail="Invoice not found",
         )
 
+    if existing.get("status") in ("approved", "rejected", "processing"):
+        raise HTTPException(status_code=409, detail="Completed or processing invoices cannot be edited.")
     if int(existing.get("revision", 0)) != req.revision:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -371,7 +375,6 @@ def review_invoice(
 
     try:
         updated_data = InvoiceData.model_validate(merged_payload)
-        updated_data, _converted_from = convert_invoice_to_usd(updated_data)
     except Exception as exc:
         raise HTTPException(
             status_code=422,
@@ -389,7 +392,14 @@ def review_invoice(
         exclude_id=oid,
     )
 
+    original_currency = (existing.get("original_extraction") or {}).get("currency")
+    legacy_converted = (
+        not existing.get("currency_policy") and original_currency
+        and original_currency != "USD" and (existing.get("data") or {}).get("currency") == "USD"
+    )
     if req.action == ReviewAction.APPROVE:
+        if legacy_converted and updated_data.currency != original_currency:
+            raise HTTPException(status_code=422, detail="Currency differs from the original extraction. Reconcile amounts against the source document before approval.")
         if not validation.can_approve:
             raise HTTPException(
                 status_code=422,
@@ -398,6 +408,8 @@ def review_invoice(
                     "warnings": [w.model_dump(mode="json") for w in validation.warnings],
                 },
             )
+        if any(m.status == "approved" for m in dup_matches):
+            raise HTTPException(status_code=409, detail="An approved invoice matches this file or supplier and invoice number.")
         if has_approved_duplicate(collection, norm_vendor, norm_inv_num, exclude_id=oid):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -421,6 +433,8 @@ def review_invoice(
         notes=req.notes.strip(),
         timestamp=now,
         warnings_count=len(validation.warnings),
+        previous_data=InvoiceData.model_validate(existing.get("data") or {}),
+        new_data=updated_data,
     )
 
     try:
@@ -429,6 +443,7 @@ def review_invoice(
             {
                 "$set": {
                     "status": next_status.value,
+                    **({"currency_policy": "preserve_source"} if not legacy_converted or updated_data.currency == original_currency else {}),
                     "data": updated_data.model_dump(mode="json"),
                     "normalized_vendor": norm_vendor,
                     "normalized_invoice_number": norm_inv_num,
@@ -555,50 +570,3 @@ def export_invoices_json(
     return json.dumps(items, indent=2)
 
 
-def approve_all_valid_invoices(
-    req: ApproveAllRequest,
-    collection: Collection,
-    settings: Optional[Settings] = None,
-) -> ApproveAllResponse:
-    """Approve all pending/needs_review invoices that pass validation and duplicate checks."""
-    candidates = [
-        doc
-        for doc in collection.find({})
-        if doc.get("status") in (InvoiceStatus.PENDING_REVIEW.value, InvoiceStatus.NEEDS_REVIEW.value)
-    ]
-
-    approved_ids: List[str] = []
-    skipped_reasons: List[Dict[str, str]] = []
-
-    for doc in candidates:
-        inv_id = str(doc["_id"])
-        try:
-            review_invoice(
-                invoice_id=inv_id,
-                req=ReviewRequest(
-                    data={},
-                    action=ReviewAction.APPROVE,
-                    revision=int(doc.get("revision", 0)),
-                    clerk=req.clerk,
-                    notes=req.notes,
-                ),
-                collection=collection,
-                settings=settings,
-            )
-            approved_ids.append(inv_id)
-        except HTTPException as exc:
-            detail = exc.detail
-            reason = (
-                detail.get("message")
-                if isinstance(detail, dict) and "message" in detail
-                else str(detail)
-            )
-            skipped_reasons.append({"id": inv_id, "reason": reason})
-
-    return ApproveAllResponse(
-        eligible=len(candidates),
-        approved=len(approved_ids),
-        skipped=len(skipped_reasons),
-        approved_ids=approved_ids,
-        skipped_reasons=skipped_reasons,
-    )

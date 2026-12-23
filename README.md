@@ -1,131 +1,76 @@
 # AI Invoice Processing System
 
-Full-stack web application for council clerks to upload single or bulk supplier invoices (PDFs and scans), extract structured fields with Vision-Language AI, validate calculations deterministically, detect duplicates, review/correct fields side-by-side, approve or reject invoices, and export approved records.
+A local council-clerk prototype for extracting invoice fields, reviewing source documents, validating amounts, detecting duplicates and exporting approved records. It does not execute payments.
 
----
+## Architecture
 
-## Tech Stack
+- React, TypeScript and Vite provide the upload, review, history and analytics screens.
+- FastAPI validates uploads and orchestrates extraction and review.
+- Qwen vision-language inference extracts structured fields. The default model is `Qwen/Qwen3-VL-2B-Instruct`; configure `MODEL_ID` to use a compatible MLX model on Apple Silicon.
+- PyMuPDF and Pillow render PDFs and images. Python Decimal performs financial checks.
+- MongoDB stores invoice records and review snapshots. Original files and JSON copies are stored under the configured upload directory.
 
-| Layer | Technology |
-|---|---|
-| **Frontend** | React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons |
-| **Backend** | Python 3.9+, FastAPI, Pydantic v2 |
-| **Database** | MongoDB + PyMongo (MongoDB Compass GUI supported) |
-| **PDF / Image** | PyMuPDF (`fitz`), Pillow |
-| **AI / OCR** | `mlx-community/Qwen2.5-VL-3B-Instruct-4bit` via `mlx-vlm` (Apple Silicon GPU) with `transformers` fallback |
+## Setup
 
----
+Install Python 3.10+, Node.js 20+ and MongoDB, or configure an Atlas connection. MongoDB Compass is an optional GUI.
 
-## End-to-End Workflow
-
-```text
-Upload Invoices (Single or Bulk)
-      ↓
-AI Reads PDF / Image (PyMuPDF + MLX-VLM / Transformers)
-      ↓
-Extract Invoice Fields (Original AI Snapshot preserved read-only)
-      ↓
-Normalize Dates (YYYY-MM-DD) & Convert Foreign Currencies → USD
-      ↓
-Validate Calculations (Decimal math, required fields, dates, currency)
-      ↓
-Check Duplicates (SHA-256 file hash + normalized vendor & invoice #)
-      ↓
-Review Dashboard (Original AI Read-Only | Review & Edit | History)
-      ↓
-Clerk Corrects Errors & Adds Comments → Approve / Reject / Approve All Valid
-      ↓
-Save to MongoDB & JSON (`uploads/json/{id}.json`)
-      ↓
-Export Approved Data (CSV / JSON)
-```
-
----
-
-## Core Features
-
-1. **Single & Bulk Upload (`POST /invoices`, `POST /invoices/bulk`)**:
-   - Drag-and-drop or select PDFs (single/multi-page), PNG, JPG, JPEG, and WebP up to 20 MB.
-   - Validates extensions, magic bytes, and file integrity; computes SHA-256 `file_hash`; stores originals with UUID filenames.
-   - Live batch summary shows **Overall Cost**, **Ready to Approve**, **Duplicates**, and **Needs Review** counts.
-2. **AI Extraction**:
-   - Lazy-loads the VLM singleton on first extraction (never during API startup).
-   - Preserves `original_extraction` as a **read-only snapshot** separate from clerk-edited `data`.
-   - Never invents missing fields (`null` for unreadable values) and never logs confidential invoice contents.
-3. **Deterministic Validation & USD Conversion**:
-   - Normalizes common date formats (`04/13/2013`, `May 1, 2013`, etc.) to `YYYY-MM-DD`.
-   - Converts supported non-USD currencies (e.g., `EUR → USD`) using `Decimal` arithmetic.
-   - Validates required fields, `quantity × unit_price == amount`, `sum(line_items) == subtotal`, and `subtotal + tax - discount == total`.
-4. **Duplicate Detection & Concurrency**:
-   - Flags identical `file_hash` and normalized `(vendor, invoice_number)` matches.
-   - Enforces a MongoDB unique partial index (`uniq_approved_vendor_invoice`) to block duplicate approved invoices atomically.
-   - Enforces optimistic concurrency via `revision` (`409 Conflict` on stale updates).
-5. **Clerk Review, Analytics & Export**:
-   - **Dashboard (`/`)**: KPI cards, search & status filters, and **Approve All Valid** batch action (`POST /invoices/approve-all`).
-   - **Review (`/invoices/:id`)**: Side-by-side inline PDF/image preview + segmented tabs (**Original AI (Read-Only)**, **Review & Edit** with **Auto-calculate**, and **History**), with validation/duplicate alerts positioned directly above the **Reject / Save Corrections / Approve Invoice** buttons.
-   - **Analytics (`/analytics`)**: Approved spend, pending exposure, duplicate savings, status breakdown, top suppliers, warning trends, complete clerk review history, and full extracted invoice table.
-   - **History (`/history`)**: Search, filter, and export approved records as **CSV** (`GET /invoices/export/csv?status=approved`) or **JSON** (`GET /invoices/export/json?status=approved`).
-
----
-
-## Quick Start (Local Development)
-
-### 1. Start MongoDB
-```bash
-mongod --config /opt/homebrew/etc/mongod.conf
-```
-Connect **MongoDB Compass** to `mongodb://localhost:27017` and open the `ai_invoice_db` database.
-
-### 2. Backend Setup
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-```
-Start the FastAPI server (without `--reload` for stable local VLM memory):
-```bash
-.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+# Set MONGODB_URI and MODEL_ID as needed in .env
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-### 3. Frontend Setup
+The model downloads on first use and may need substantial memory. `DEVICE_PREFERENCE=auto` selects CUDA when available and otherwise CPU for Transformers. To use MLX, install on Apple Silicon and set MODEL_ID to a compatible MLX repository. MLX support depends on the installed mlx-vlm version. Test inference on your hardware.
+
+In another terminal:
+
 ```bash
 cd frontend
-npm install
+npm ci
+cp .env.example .env
 npm run dev
 ```
-Open **`http://localhost:5173`** in your browser. *(Optional: set `VITE_API_URL` in `frontend/.env`; defaults to `http://localhost:8000`.)*
 
----
+Open http://localhost:5173. Set VITE_API_URL in frontend/.env if needed. API documentation is at http://localhost:8000/docs.
 
-## API Endpoints
+## Workflow
 
-- `GET /health` — Backend, MongoDB, model, and upload directory status.
-- `POST /invoices` — Upload a single invoice (`multipart/form-data`, field `file`).
-- `POST /invoices/bulk` — Upload multiple invoices (`multipart/form-data`, field `files`).
-- `POST /invoices/approve-all` — Batch-approve all valid, non-duplicate pending invoices.
-- `GET /invoices` — List invoices (optional `?status=`, `?duplicate_suspected=`, `?limit=`, `?skip=`).
-- `GET /invoices/{id}` — Retrieve single invoice details.
-- `GET /invoices/{id}/file` — Serve original PDF/image inline (`?download=true` for attachment).
-- `GET /invoices/{id}/json` — Download structured JSON for a single invoice.
-- `PATCH /invoices/{id}/review` — Submit clerk edits and `save` / `approve` / `reject` action with `revision`.
-- `GET /invoices/export/csv` — Export invoices to CSV (optional `?status=`).
-- `GET /invoices/export/json` — Export invoices to JSON (optional `?status=`).
+1. Upload one or more PDFs or images. Each file is processed separately and sequentially.
+2. The model extracts vendor, invoice number, dates, currency, line items and totals. Its output can be wrong or incomplete.
+3. The backend checks required fields, dates, supported currencies, line-item arithmetic and totals. Original currencies and amounts are retained.
+4. The clerk compares the original with the extracted values, corrects errors and saves or explicitly approves or rejects each invoice.
+5. Approved duplicate vendor/number pairs and exact file hashes are blocked with MongoDB unique partial indexes. Reviews use revision checks and retain before/after snapshots.
+6. Export approved records from History as CSV or JSON.
 
----
+## Limits and assumptions
 
-## Testing & Verification
+- One invoice per file, with configurable file size and page limits. Over-limit PDFs are rejected in full.
+- Missing line items or subtotal block approval. Tax and discount are optional and treated as zero for arithmetic when absent. Confirm these rules with the council.
+- Ambiguous numeric dates require clerk correction to ISO format.
+- Duplicate matching uses normalized vendor and invoice number or an exact file hash. Similar scans and renamed suppliers may evade matching.
+- Index creation is mandatory at startup. Resolve existing duplicate approved records before starting if index creation fails.
+- Legacy records may have been converted to USD using fixed rates. Reconcile them against the original invoice before approval; do not assume converted amounts are payable. The application does not retroactively convert historical records.
+- Local prototype only. Clerk names are self-reported, and files are not protected by authentication. Add access controls, private storage, retention policies, backups and monitoring before handling real council data.
+- Inference is synchronous. Large workloads need background jobs and durable shared storage.
 
-### Automated Tests
+## API
+
+- GET /health
+- POST /invoices (multipart field file)
+- POST /invoices/bulk (multipart field files)
+- GET /invoices with status, duplicate_suspected, limit and skip filters
+- GET /invoices/{id}, /invoices/{id}/file and /invoices/{id}/json
+- PATCH /invoices/{id}/review with data, action, revision, clerk and notes
+- GET /invoices/export/csv or /invoices/export/json with optional status=approved
+
+## Verification
+
 ```bash
-.venv/bin/pytest -v
+python -m pytest -q
+cd frontend && npm run build
 ```
-- **27/27 tests pass** covering validation, `Decimal` math, date normalization, EUR-to-USD conversion, file validation (PDF/PNG/JPG/WebP, 20 MB limit, corrupted files), duplicate detection, optimistic concurrency, bulk upload, batch approval, and CSV/JSON exports.
-- Frontend typecheck & production build:
-  ```bash
-  cd frontend && npm run build
-  ```
 
-### Additional Documentation
-- [docs/QUESTIONS_AND_ASSUMPTIONS.md](file:///Users/akashd/Documents/test/AI-INVOICE/docs/QUESTIONS_AND_ASSUMPTIONS.md) — Architecture decisions, assumptions, and honest AI error analysis.
-- [docs/VERIFICATION_LOG.md](file:///Users/akashd/Documents/test/AI-INVOICE/docs/VERIFICATION_LOG.md) — Invoice verification log (including live `Voxel51` OCR test results).
+Automated API tests use a fake collection and extractor. Live MongoDB index behavior and actual model inference require separate verification on the deployment machine. See [verification log](docs/VERIFICATION_LOG.md) and [questions and assumptions](docs/QUESTIONS_AND_ASSUMPTIONS.md).

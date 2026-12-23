@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from app.models import InvoiceData, LineItem
-from app.services.currency import convert_invoice_to_usd
 from app.services.validator import validate_invoice_data
 
 
@@ -135,27 +134,24 @@ def test_common_date_formats_normalize_to_iso() -> None:
     assert res.can_approve is True
 
 
-def test_eur_invoice_converts_to_usd() -> None:
-    eur_data = InvoiceData(
-        vendor="Euro Supplier GmbH",
-        invoice_number="EU-100",
-        invoice_date="2026-12-01",
-        currency="EUR",
-        line_items=[
-            LineItem(description="Hosting", quantity="2", unit_price="50.00", amount="100.00"),
-        ],
-        subtotal="100.00",
-        tax="20.00",
-        discount="0.00",
-        total="120.00",
-    )
-    usd_data, orig_cur = convert_invoice_to_usd(eur_data)
-    assert orig_cur == "EUR"
-    assert usd_data.currency == "USD"
-    assert str(usd_data.line_items[0].unit_price) == "54.00"
-    assert str(usd_data.line_items[0].amount) == "108.00"
-    assert str(usd_data.subtotal) == "108.00"
-    assert str(usd_data.tax) == "21.60"
-    assert str(usd_data.total) == "129.60"
-    res = validate_invoice_data(usd_data)
-    assert res.can_approve is True
+def test_foreign_currency_remains_unchanged(valid_invoice_data: InvoiceData) -> None:
+    data = valid_invoice_data.model_copy(update={"currency": "EUR"})
+    before = data.model_dump()
+    assert validate_invoice_data(data).can_approve
+    assert data.model_dump() == before
+    assert data.currency == "EUR"
+
+
+def test_ambiguous_dates_require_review(valid_invoice_data: InvoiceData) -> None:
+    data = InvoiceData.model_validate({**valid_invoice_data.model_dump(), "invoice_date": "03/04/2026"})
+    assert data.invoice_date == "03/04/2026"
+    result = validate_invoice_data(data)
+    assert not result.can_approve
+    assert any(w.code == "INVALID_INVOICE_DATE" for w in result.warnings)
+
+
+def test_incomplete_lines_block_approval(valid_invoice_data: InvoiceData) -> None:
+    data = valid_invoice_data.model_copy(update={"line_items": []})
+    assert not validate_invoice_data(data).can_approve
+    data = valid_invoice_data.model_copy(update={"line_items": [LineItem(description="Work", amount="10")]})
+    assert not validate_invoice_data(data).can_approve

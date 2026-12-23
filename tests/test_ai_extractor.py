@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from contextlib import nullcontext
+import sys
 
 from PIL import Image
 import pytest
@@ -28,6 +30,7 @@ def test_extract_json_object_raises_on_invalid_json() -> None:
 
 
 def test_extractor_loads_once_and_reuses_model(monkeypatch: pytest.MonkeyPatch, test_settings: Settings) -> None:
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(inference_mode=nullcontext))
     extractor = QwenInvoiceExtractor()
     load_calls = {"count": 0}
 
