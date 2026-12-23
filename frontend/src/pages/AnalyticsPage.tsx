@@ -47,7 +47,7 @@ function sumByCurrency(invoices: Invoice[]): string {
     if (inv.data.total !== null && inv.data.total !== undefined && inv.data.total !== "") {
       const n = Number(inv.data.total);
       if (!Number.isNaN(n)) {
-        const cur = (inv.data.currency || "USD").toUpperCase();
+        const cur = (inv.data.currency || "UNKNOWN").toUpperCase();
         map[cur] = (map[cur] || 0) + n;
       }
     }
@@ -121,12 +121,13 @@ export function AnalyticsPage() {
       const name = inv.data.vendor?.trim() || "Unidentified vendor";
       const amt = Number(inv.data.total ?? 0);
       const safeAmt = Number.isNaN(amt) ? 0 : amt;
-      const cur = (inv.data.currency || "USD").toUpperCase();
-      if (!vendorMap[name]) {
-        vendorMap[name] = { vendor: name, count: 0, total: 0, currency: cur };
+      const cur = (inv.data.currency || "UNKNOWN").toUpperCase();
+      const key = JSON.stringify([name, cur]);
+      if (!vendorMap[key]) {
+        vendorMap[key] = { vendor: name, count: 0, total: 0, currency: cur };
       }
-      vendorMap[name].count += 1;
-      vendorMap[name].total += safeAmt;
+      vendorMap[key].count += 1;
+      vendorMap[key].total += safeAmt;
     }
     const topVendors = Object.values(vendorMap)
       .sort((a, b) => b.total - a.total || b.count - a.count)

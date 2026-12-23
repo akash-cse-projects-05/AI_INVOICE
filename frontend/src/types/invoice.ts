@@ -50,6 +50,8 @@ export interface ReviewHistoryEntry {
   notes: string;
   timestamp: string;
   warnings_count: number;
+  previous_data?: InvoiceData | null;
+  new_data?: InvoiceData | null;
 }
 
 export interface Invoice {
@@ -110,10 +112,3 @@ export interface BulkUploadResponse {
   results: BulkUploadItemResult[];
 }
 
-export interface ApproveAllResponse {
-  eligible: number;
-  approved: number;
-  skipped: number;
-  approved_ids: string[];
-  skipped_reasons: Array<{ id: string; reason: string }>;
-}

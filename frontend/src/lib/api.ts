@@ -1,5 +1,4 @@
 import type {
-  ApproveAllResponse,
   BulkUploadResponse,
   HealthResponse,
   Invoice,
@@ -113,19 +112,6 @@ export async function submitInvoiceReview(
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
-  });
-  if (!res.ok) return parseError(res);
-  return res.json();
-}
-
-export async function approveAllValidInvoices(
-  clerk = "Demo Clerk",
-  notes = "Batch approved valid invoices"
-): Promise<ApproveAllResponse> {
-  const res = await fetch(`${API_BASE_URL}/invoices/approve-all`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ clerk, notes }),
   });
   if (!res.ok) return parseError(res);
   return res.json();

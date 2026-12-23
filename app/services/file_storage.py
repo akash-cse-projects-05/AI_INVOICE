@@ -122,6 +122,8 @@ def validate_and_store_upload(
         )
 
     page_count = _validate_file_integrity(content, expected_mime)
+    if page_count > settings.max_pdf_pages:
+        raise HTTPException(status_code=400, detail=f"PDF exceeds the {settings.max_pdf_pages}-page limit")
     file_hash = hashlib.sha256(content).hexdigest()
 
     settings.upload_dir.mkdir(parents=True, exist_ok=True)

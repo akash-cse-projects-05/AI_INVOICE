@@ -2,18 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
-  CheckCheck,
   CheckCircle2,
   Clock,
   CopyCheck,
   DollarSign,
   FileText,
   FileUp,
-  Loader2,
   RefreshCw,
   Search,
 } from "lucide-react";
-import { approveAllValidInvoices, fetchInvoices } from "@/lib/api";
+import { fetchInvoices } from "@/lib/api";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import type { Invoice, InvoiceStatus } from "@/types/invoice";
 import { Button } from "@/components/ui/button";
@@ -33,8 +31,6 @@ export function DashboardPage() {
   const navigate = useNavigate();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [loading, setLoading] = useState(true);
-  const [approvingAll, setApprovingAll] = useState(false);
-  const [batchMessage, setBatchMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | InvoiceStatus>("all");
@@ -75,7 +71,7 @@ export function DashboardPage() {
       if (inv.data.total !== null && inv.data.total !== undefined && inv.data.total !== "") {
         const n = Number(inv.data.total);
         if (!Number.isNaN(n)) {
-          const cur = (inv.data.currency || "USD").toUpperCase();
+          const cur = (inv.data.currency || "UNKNOWN").toUpperCase();
           totalsByCurrency[cur] = (totalsByCurrency[cur] || 0) + n;
         }
       }
@@ -88,26 +84,6 @@ export function DashboardPage() {
             .join(" + ");
     return { total, pending, approved, flagged, approvable, duplicates, overallCost };
   }, [invoices]);
-
-  const handleApproveAll = async () => {
-    if (approvingAll || stats.approvable === 0) return;
-    setApprovingAll(true);
-    setError(null);
-    setBatchMessage(null);
-    try {
-      const res = await approveAllValidInvoices();
-      setBatchMessage(
-        `Approved ${res.approved} valid invoice(s)${
-          res.skipped > 0 ? ` (${res.skipped} skipped due to warnings or duplicates)` : ""
-        }.`
-      );
-      await loadInvoices();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Batch approval failed");
-    } finally {
-      setApprovingAll(false);
-    }
-  };
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -129,30 +105,18 @@ export function DashboardPage() {
             Invoice Processing Dashboard
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Review AI-extracted council invoices, resolve validation warnings, and approve payments.
+            Review AI-extracted council invoices, resolve validation warnings, and approve invoice records.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <Button
             variant="outline"
             onClick={loadInvoices}
-            disabled={loading || approvingAll}
+            disabled={loading}
             aria-label="Refresh invoices"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
             Refresh
-          </Button>
-          <Button
-            variant="approve"
-            onClick={handleApproveAll}
-            disabled={stats.approvable === 0 || approvingAll || loading}
-          >
-            {approvingAll ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <CheckCheck className="h-4 w-4" aria-hidden="true" />
-            )}
-            Approve All Valid ({stats.approvable})
           </Button>
           <Button variant="teal" size="default" onClick={() => navigate("/upload")}>
             <FileUp className="h-4 w-4" aria-hidden="true" />
@@ -160,16 +124,6 @@ export function DashboardPage() {
           </Button>
         </div>
       </div>
-
-      {batchMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800"
-        >
-          {batchMessage}
-        </div>
-      )}
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">

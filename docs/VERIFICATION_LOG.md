@@ -1,6 +1,14 @@
-# Verification Log — AI Invoice Processing System
+# Verification log
 
-All 5 invoices below were executed through the live `mlx-community/Qwen2.5-VL-3B-Instruct-4bit` extraction pipeline + deterministic `Decimal` validator (`app/services/validator.py`).
+## Current change verification
+
+- Python: 37 automated tests passed with a mocked MongoDB collection and mocked inference. Covers validation, date ambiguity, file limits, duplicate blocking, review snapshots, failed bulk extraction and individual approval.
+- Frontend: TypeScript and Vite production build passed.
+- Live model inference and a real MongoDB server were not run during this change. Verify both on the target machine before submission.
+
+## Historical reported invoice observations
+
+The following entries were present in the earlier repository. They are historical claims, not independently reproduced in this change. The earlier log names MLX Qwen2.5-VL-3B; the current default is Qwen3-VL-2B. Re-run the five or more documents with the exact deployed model and record actual outputs, elapsed times and manual comparisons before presenting them as current evidence.
 
 | # | Sample File | Document Type | Observed Runtime | Extracted Fields & What AI Got Wrong | Deterministic Validation & Duplicate Outcome | How Checked |
 |---|---|---|---|---|---|---|
@@ -11,12 +19,7 @@ All 5 invoices below were executed through the live `mlx-community/Qwen2.5-VL-3B
 | 5 | `sample_invoices/voxel51_invoice_05.jpg` | Scanned furniture invoice (`Voxel51`) | `23.8s` | Extracted `invoice_number: "19471831"`, `invoice_date: "2014-04-09"`, and all 3 line items with exact math (`3×645.77=1937.31`, `5×1840.1=9200.5`, `5×5908=29540`). **Missed**: `vendor`, `currency`, `total` (`null`). | `can_approve: false` — Flagged `MISSING_REQUIRED_FIELD` (`vendor`, `currency`, `total`). Clerk fills missing fields in **Review & Edit** and clicks **Auto-calculate** before approving. | Live `ai_extractor.extract` + `validate_invoice_data` run |
 | 6 | `sample_invoices/math_error_05.pdf` | Synthetic PDF with wrong total (`999.00` vs `110.00`) | `21.2s` | Extracted all fields accurately (`ACME MUNICIPAL SUPPLIES`, `INV-MATH-99`, `2026-12-10`, `USD`, `2×50=100`, `subtotal=100`, `tax=10`, `total=999`). | `can_approve: false` — Flagged `TOTAL_MISMATCH` (`Total (999.0) does not match subtotal + tax - discount (110.00)`). Blocked approval until clerk corrects or rejects. | Live `ai_extractor.extract` + `validate_invoice_data` run |
 
----
 
-## Key Takeaways from Live Verification
-1. **What the AI gets right**: Line-item table extraction (descriptions, quantities, unit prices, and line amounts) is strong (~24–38s per page on Apple Silicon MLX), even on a 4° rotated, blurred, low-JPEG-quality scan (`messy_scan_04.jpg`).
-2. **What the AI gets wrong**: On sparse or non-standard invoice headers, the 3B quantized model frequently returns `null` for `vendor`, `currency`, or `total` rather than guessing, and occasionally drops punctuation or merges adjacent lines on blurry scans.
-3. **How the system protects the council**: Every missing field, math mismatch, or duplicate triggers `can_approve: false` (`needs_review`), blocking approval until a human clerk verifies the side-by-side document preview, corrects the fields, and explicitly approves.
+## Next verification
 
-## Automated Test Suite
-Executed `.venv/bin/pytest -v`: **27/27 tests passed** (covering `Decimal` math, date normalization, EUR-to-USD conversion, file validation, duplicate blocking, optimistic concurrency, bulk upload, batch approval, and CSV/JSON exports).
+Compare each original against extracted fields, record incorrect or missing values, and check the resulting warnings. Re-test exact duplicates after approving the first invoice. Record model ID, hardware, elapsed time and reviewer. The prior log's test count and model references describe an earlier run only.

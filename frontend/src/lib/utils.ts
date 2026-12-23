@@ -7,12 +7,13 @@ export function cn(...inputs: ClassValue[]) {
 
 export function formatCurrency(
   value: string | number | null | undefined,
-  currency: string | null | undefined = "USD"
+  currency?: string | null
 ): string {
   if (value === null || value === undefined || value === "") return "—";
   const num = Number(value);
   if (Number.isNaN(num)) return String(value);
-  const code = currency && /^[A-Z]{3}$/.test(currency) ? currency : "USD";
+  if (!currency || !/^[A-Z]{3}$/.test(currency)) return `${num.toFixed(2)} (currency unknown)`;
+  const code = currency;
   try {
     return new Intl.NumberFormat(undefined, {
       style: "currency",

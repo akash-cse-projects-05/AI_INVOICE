@@ -70,3 +70,16 @@ def test_reject_file_exceeding_max_size(test_settings: Settings) -> None:
     with pytest.raises(HTTPException) as exc:
         validate_and_store_upload(_make_upload("big.pdf", oversized), small_settings)
     assert exc.value.status_code == 413
+
+
+def test_reject_pdf_over_page_limit(test_settings: Settings) -> None:
+    settings = test_settings.model_copy(update={"max_pdf_pages": 2})
+    with pytest.raises(HTTPException) as exc:
+        validate_and_store_upload(_make_upload("long.pdf", make_sample_pdf_bytes(num_pages=3)), settings)
+    assert exc.value.status_code == 400
+
+
+def test_renderer_never_silently_truncates(test_settings: Settings) -> None:
+    stored = validate_and_store_upload(_make_upload("long.pdf", make_sample_pdf_bytes(num_pages=3)), test_settings)
+    with pytest.raises(ValueError, match="page limit"):
+        load_images_from_file(stored.file_path, stored.content_type, max_pages=2)

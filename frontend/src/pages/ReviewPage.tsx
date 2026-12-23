@@ -560,6 +560,13 @@ export function ReviewPage() {
                         {entry.notes && (
                           <p className="mt-0.5 text-slate-600">{entry.notes}</p>
                         )}
+                        {entry.previous_data && entry.new_data && (
+                          <details className="mt-2 text-slate-600">
+                            <summary className="cursor-pointer">View before and after</summary>
+                            <pre className="overflow-auto">Before: {JSON.stringify(entry.previous_data, null, 2)}</pre>
+                            <pre className="overflow-auto">After: {JSON.stringify(entry.new_data, null, 2)}</pre>
+                          </details>
+                        )}
                       </div>
                       <span className="text-slate-400 whitespace-nowrap">
                         {formatDateTime(entry.timestamp)}

@@ -4,7 +4,6 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
-  CheckCheck,
   CheckCircle2,
   CopyCheck,
   DollarSign,
@@ -15,7 +14,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
-import { approveAllValidInvoices, uploadInvoiceFile } from "@/lib/api";
+import { uploadInvoiceFile } from "@/lib/api";
 import { formatCurrency } from "@/lib/utils";
 import type { Invoice } from "@/types/invoice";
 import { Button } from "@/components/ui/button";
@@ -40,8 +39,6 @@ export function UploadPage() {
   const [queue, setQueue] = useState<QueuedFile[]>([]);
   const [uploading, setUploading] = useState(false);
   const [batchDone, setBatchDone] = useState(false);
-  const [approvingAll, setApprovingAll] = useState(false);
-  const [batchApproveMsg, setBatchApproveMsg] = useState<string | null>(null);
 
   const validateFile = (file: File): string | null => {
     const ext = "." + (file.name.split(".").pop()?.toLowerCase() || "");
@@ -60,7 +57,6 @@ export function UploadPage() {
   const addFilesToQueue = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     setBatchDone(false);
-    setBatchApproveMsg(null);
 
     const additions: QueuedFile[] = Array.from(fileList).map((file, idx) => {
       const err = validateFile(file);
@@ -82,7 +78,6 @@ export function UploadPage() {
   const clearQueue = () => {
     setQueue([]);
     setBatchDone(false);
-    setBatchApproveMsg(null);
   };
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
@@ -114,7 +109,7 @@ export function UploadPage() {
       if (rawTotal !== null && rawTotal !== undefined && rawTotal !== "") {
         const num = Number(rawTotal);
         if (!Number.isNaN(num)) {
-          const cur = (inv.data.currency || "USD").toUpperCase();
+          const cur = (inv.data.currency || "UNKNOWN").toUpperCase();
           totalsByCurrency[cur] = (totalsByCurrency[cur] || 0) + num;
         }
       }
@@ -143,7 +138,6 @@ export function UploadPage() {
 
     setUploading(true);
     setBatchDone(false);
-    setBatchApproveMsg(null);
 
     const targets = queue.filter((q) => q.status === "queued");
     let lastInvoice: Invoice | null = null;
@@ -156,6 +150,12 @@ export function UploadPage() {
 
       try {
         const invoice = await uploadInvoiceFile(item.file);
+        if (invoice.status === "failed") {
+          setQueue((prev) => prev.map((q) => q.id === item.id
+            ? { ...q, status: "error", invoice, error: invoice.error_message || "Extraction failed." }
+            : q));
+          continue;
+        }
         lastInvoice = invoice;
         successCount += 1;
         setQueue((prev) =>
@@ -180,31 +180,6 @@ export function UploadPage() {
     // If a single file was uploaded and succeeded, go straight to its review screen
     if (queue.length === 1 && successCount === 1 && lastInvoice) {
       navigate(`/invoices/${lastInvoice.id}`);
-    }
-  };
-
-  const handleApproveAllBatch = async () => {
-    if (approvingAll || batchSummary.readyToApproveCount === 0) return;
-    setApprovingAll(true);
-    setBatchApproveMsg(null);
-    try {
-      const res = await approveAllValidInvoices();
-      setBatchApproveMsg(
-        `Approved ${res.approved} valid invoice(s)${
-          res.skipped > 0 ? ` (${res.skipped} skipped due to warnings or duplicates)` : ""
-        }.`
-      );
-      setQueue((prev) =>
-        prev.map((q) =>
-          q.invoice && res.approved_ids.includes(q.invoice.id)
-            ? { ...q, invoice: { ...q.invoice, status: "approved", can_approve: false } }
-            : q
-        )
-      );
-    } catch (err) {
-      setBatchApproveMsg(err instanceof Error ? err.message : "Batch approval failed.");
-    } finally {
-      setApprovingAll(false);
     }
   };
 
@@ -472,16 +447,6 @@ export function UploadPage() {
               </div>
             )}
 
-            {batchApproveMsg && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800"
-              >
-                {batchApproveMsg}
-              </div>
-            )}
-
             {batchDone && queue.some((q) => q.status === "error") && (
               <div
                 role="alert"
@@ -503,22 +468,6 @@ export function UploadPage() {
               >
                 {batchDone ? "Go to Dashboard" : "Cancel"}
               </Button>
-
-              {batchDone && batchSummary.readyToApproveCount > 0 && (
-                <Button
-                  type="button"
-                  variant="approve"
-                  disabled={approvingAll}
-                  onClick={handleApproveAllBatch}
-                >
-                  {approvingAll ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <CheckCheck className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  Approve All Valid ({batchSummary.readyToApproveCount})
-                </Button>
-              )}
 
               <Button
                 type="submit"

@@ -133,20 +133,17 @@ class InvoiceData(BaseModel):
         if not v:
             return None
         cleaned = re.sub(r"\s+", " ", v.strip())
-        for fmt in (
-            "%Y-%m-%d",
-            "%Y/%m/%d",
-            "%m/%d/%Y",
-            "%d/%m/%Y",
-            "%m-%d-%Y",
-            "%d-%m-%Y",
-            "%b %d, %Y",
-            "%B %d, %Y",
-            "%d %b %Y",
-            "%d %B %Y",
-            "%d-%b-%Y",
-            "%d-%B-%Y",
-        ):
+        # Numeric day/month dates are only normalized when unambiguous.
+        numeric = re.fullmatch(r"(\d{1,2})([/\-])(\d{1,2})\2(\d{4})", cleaned)
+        if numeric:
+            first, second = int(numeric.group(1)), int(numeric.group(3))
+            if first <= 12 and second <= 12 and first != second:
+                return cleaned  # Keep non-ISO for explicit clerk correction.
+            formats = ("%m/%d/%Y", "%d/%m/%Y", "%m-%d-%Y", "%d-%m-%Y")
+        else:
+            formats = ("%Y-%m-%d", "%Y/%m/%d", "%b %d, %Y", "%B %d, %Y",
+                       "%d %b %Y", "%d %B %Y", "%d-%b-%Y", "%d-%B-%Y")
+        for fmt in formats:
             try:
                 return datetime.strptime(cleaned, fmt).date().isoformat()
             except ValueError:
@@ -204,6 +201,8 @@ class ReviewHistoryEntry(BaseModel):
     notes: str = ""
     timestamp: datetime
     warnings_count: int = 0
+    previous_data: Optional[InvoiceData] = None
+    new_data: Optional[InvoiceData] = None
 
 
 class ReviewRequest(BaseModel):
@@ -275,19 +274,3 @@ class BulkUploadResponse(BaseModel):
     failed: int
     results: List[BulkUploadItemResult]
 
-
-class ApproveAllRequest(BaseModel):
-    """Request body for POST /invoices/approve-all."""
-
-    clerk: str = Field(default="Demo Clerk", min_length=1, max_length=120)
-    notes: str = Field(default="Batch approved valid invoices", max_length=2000)
-
-
-class ApproveAllResponse(BaseModel):
-    """Response schema for POST /invoices/approve-all."""
-
-    eligible: int
-    approved: int
-    skipped: int
-    approved_ids: List[str]
-    skipped_reasons: List[Dict[str, str]]

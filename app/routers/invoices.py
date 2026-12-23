@@ -11,8 +11,6 @@ from pymongo.collection import Collection
 from app.config import Settings, get_settings
 from app.db import db_manager
 from app.models import (
-    ApproveAllRequest,
-    ApproveAllResponse,
     BulkUploadResponse,
     InvoiceListResponse,
     InvoiceResponse,
@@ -20,7 +18,6 @@ from app.models import (
     ReviewRequest,
 )
 from app.services.invoice_service import (
-    approve_all_valid_invoices,
     export_invoices_csv,
     export_invoices_json,
     get_invoice_by_id,
@@ -70,20 +67,6 @@ def upload_invoices_bulk(
     """Upload multiple PDF or image invoices in one request and extract each sequentially."""
     return process_bulk_invoice_uploads(
         uploads=files,
-        collection=collection,
-        settings=settings,
-    )
-
-
-@router.post("/approve-all", response_model=ApproveAllResponse)
-def approve_all_valid(
-    payload: ApproveAllRequest = ApproveAllRequest(),
-    settings: Settings = Depends(get_settings),
-    collection: Collection = Depends(get_invoice_collection),
-) -> ApproveAllResponse:
-    """Approve all pending invoices that pass deterministic validation and duplicate checks."""
-    return approve_all_valid_invoices(
-        req=payload,
         collection=collection,
         settings=settings,
     )

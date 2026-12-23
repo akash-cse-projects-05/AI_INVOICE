@@ -1,4 +1,4 @@
-"""Singleton Hugging Face Qwen3-VL-4B-Instruct invoice extractor."""
+"""Lazy Qwen vision-language invoice extractor."""
 
 from __future__ import annotations
 

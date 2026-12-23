@@ -32,7 +32,9 @@ def load_images_from_file(
         scale = dpi / 72.0
         matrix = fitz.Matrix(scale, scale)
         with fitz.open(str(file_path)) as doc:
-            pages_to_render = min(doc.page_count, max_pages)
+            if doc.page_count > max_pages:
+                raise ValueError(f"PDF exceeds the {max_pages}-page limit")
+            pages_to_render = doc.page_count
             for page_idx in range(pages_to_render):
                 page = doc.load_page(page_idx)
                 pix = page.get_pixmap(matrix=matrix, alpha=False)

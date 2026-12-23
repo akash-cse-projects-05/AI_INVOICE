@@ -56,6 +56,12 @@ def ensure_indexes(collection: Collection) -> None:
         },
     )
 
+    collection.create_index(
+        [("file_hash", ASCENDING)], name="uniq_approved_file_hash",
+        unique=True,
+        partialFilterExpression={"status": "approved", "file_hash": {"$type": "string"}},
+    )
+
 
 class DatabaseManager:
     """Holds the PyMongo client and database reference."""
@@ -74,11 +80,13 @@ class DatabaseManager:
             tz_aware=True,
         )
         self.db = self.client[settings.mongodb_db_name]
+        # Fail startup if safety indexes cannot be created. Approval depends on them.
         try:
             ensure_indexes(self.invoices)
-            logger.info("MongoDB connected and indexes ensured")
-        except PyMongoError as exc:
-            logger.warning("MongoDB index initialization deferred: %s", type(exc).__name__)
+        except PyMongoError:
+            self.close()
+            raise
+        logger.info("MongoDB connected and indexes ensured")
 
     def close(self) -> None:
         """Close the MongoClient connection."""
